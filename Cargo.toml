@@ -1,0 +1,14 @@
+[package]
+name = "gemini-lite"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tao = "0.34.0"
+wry = "0.52.1"
+muda = "0.17.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

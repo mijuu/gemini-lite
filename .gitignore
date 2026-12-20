@@ -1,0 +1,8 @@
+/target/
+/dist/
+/android/build/
+/android/assets/
+/android/dist/
+/android/res/
+/icon/
+.DS_Store
