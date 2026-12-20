@@ -149,6 +149,7 @@ fn main() -> wry::Result<()> {
     let mut zoom = load_zoom();
     let webview = WebViewBuilder::new()
         .with_url(HOME_URL)
+        .with_accept_first_mouse(true)
         .with_user_agent(UA)
         .with_data_store_identifier(DATA_STORE_ID)
         .with_initialization_script_for_main_only(include_str!("inject.js"), true)
