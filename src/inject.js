@@ -78,45 +78,216 @@
     return await res.json();
   };
 
-  window.__glUsageFetch = async () => {
+  const USAGE_CSS =
+    '.orbwrap{position:relative;width:58px;height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;user-select:none;-webkit-user-select:none}' +
+    '.orbsvg{position:absolute;left:0;top:0;width:58px;height:58px;filter:drop-shadow(0 3px 8px rgba(0,0,0,.28))}' +
+    '.orbtime{position:relative;font:700 13px/1 -apple-system,system-ui,sans-serif;color:#202124}' +
+    '.orbcap{position:relative;font:400 9px/1 -apple-system,system-ui,sans-serif;color:#5F6368}' +
+    '.card{width:280px;background:#fff;color:#202124;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.28);padding:14px 16px;font:13px/1.45 -apple-system,system-ui,sans-serif}' +
+    '.hdr{display:flex;justify-content:space-between;align-items:center;font-size:15px}' +
+    '.hbtns{display:flex;align-items:center;gap:10px}' +
+    '.hbtn{cursor:pointer;font-size:12px;color:#1a73e8;padding:2px 4px}' +
+    '.x{cursor:pointer;font-size:20px;line-height:1;color:#5f6368;padding:0 4px}' +
+    '.upd{color:#5f6368;font-size:11px;margin:2px 0 8px}' +
+    '.row{display:flex;justify-content:space-between;margin-top:8px}' +
+    '.pct{font-weight:600}.bar{height:6px;background:#e8eaed;border-radius:3px;overflow:hidden;margin:4px 0 2px}' +
+    '.bar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#4285F4,#9B72CB,#D96570,#F9AB00)}' +
+    '.reset{color:#5f6368;font-size:11px;margin-bottom:4px}';
+
+  const hasAndroidBridge = () => !!(window.GL && typeof window.GL.usage === 'function');
+  let desktopUsage = null;
+  let desktopStale = false;
+  let desktopPanelOpen = false;
+  let orbHost = null;
+  let orbDrag = null;
+
+  const mkEl = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = String(text);
+    return e;
+  };
+
+  const renderDesktopOrb = () => {
     try {
-      const json = await fetchUsageViaSignature();
-      const info = findUsageInfo(json, 0);
-      if (!info) throw new Error('no usage info');
-      info.pools.sort((a, b) => (POOL_ORDER[a.type] ?? 9) - (POOL_ORDER[b.type] ?? 9));
-      info.ts = Date.now();
-      ipc('[usage] ok');
-      if (window.GL && typeof window.GL.usage === 'function') {
-        window.GL.usage(JSON.stringify(info));
-      } else {
-        window.__glUsageShow(info);
+      if (hasAndroidBridge()) return;
+      if (!orbHost || !orbHost.isConnected) {
+        orbHost = document.getElementById('gemini-lite-orb-host');
+        if (!orbHost) {
+          orbHost = document.createElement('div');
+          orbHost.id = 'gemini-lite-orb-host';
+          orbHost.style.cssText = 'position:fixed;right:20px;bottom:20px;width:58px;height:58px;z-index:2147483646;cursor:pointer;touch-action:none;';
+          document.documentElement.appendChild(orbHost);
+          orbHost.attachShadow({ mode: 'open' });
+          orbHost.addEventListener('pointerdown', (e) => {
+            if (e.button) return;
+            orbDrag = { x: e.clientX, y: e.clientY, moved: false, rect: orbHost.getBoundingClientRect() };
+            try { orbHost.setPointerCapture(e.pointerId); } catch (_) {}
+            e.preventDefault();
+          });
+          orbHost.addEventListener('pointermove', (e) => {
+            if (!orbDrag) return;
+            const dx = e.clientX - orbDrag.x;
+            const dy = e.clientY - orbDrag.y;
+            if (!orbDrag.moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) orbDrag.moved = true;
+            if (orbDrag.moved) {
+              const left = Math.max(4, Math.min(window.innerWidth - 62, orbDrag.rect.left + dx));
+              const top = Math.max(4, Math.min(window.innerHeight - 62, orbDrag.rect.top + dy));
+              orbHost.style.left = left + 'px';
+              orbHost.style.top = top + 'px';
+              orbHost.style.right = 'auto';
+              orbHost.style.bottom = 'auto';
+            }
+          });
+          const endDrag = (e) => {
+            if (!orbDrag) return;
+            const moved = orbDrag.moved;
+            orbDrag = null;
+            try { orbHost.releasePointerCapture(e.pointerId); } catch (_) {}
+            if (!moved) toggleDesktopPanel();
+          };
+          orbHost.addEventListener('pointerup', endDrag);
+          orbHost.addEventListener('pointercancel', () => { orbDrag = null; });
+        } else if (!orbHost.shadowRoot) {
+          orbHost.attachShadow({ mode: 'open' });
+        }
       }
-      return info;
+      const sr = orbHost.shadowRoot;
+      while (sr.firstChild) sr.removeChild(sr.firstChild);
+      const st = mkEl('style');
+      st.textContent = USAGE_CSS;
+      sr.appendChild(st);
+
+      const p2 = (n) => String(n).padStart(2, '0');
+      let pct = -1;
+      let time = '--:--';
+      if (desktopUsage && Array.isArray(desktopUsage.pools)) {
+        for (const p of desktopUsage.pools) {
+          if (p.type === 'GXU_FIVE_HOURLY') {
+            pct = Math.max(0, Math.min(100, Math.round((p.remaining || 0) * 100)));
+            if (p.refresh) {
+              const d = new Date(p.refresh);
+              if (!isNaN(d.getTime())) time = p2(d.getHours()) + ':' + p2(d.getMinutes());
+            }
+          }
+        }
+      }
+      const caption = desktopStale ? '离线' : desktopUsage ? '刷新' : '';
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 58 58');
+      svg.setAttribute('class', 'orbsvg');
+      const defs = document.createElementNS(NS, 'defs');
+      const grad = document.createElementNS(NS, 'linearGradient');
+      grad.setAttribute('id', 'glg');
+      grad.setAttribute('x1', '0%');
+      grad.setAttribute('y1', '0%');
+      grad.setAttribute('x2', '100%');
+      grad.setAttribute('y2', '100%');
+      ['#4285F4', '#9B72CB', '#D96570', '#F9AB00'].forEach((c, i) => {
+        const s = document.createElementNS(NS, 'stop');
+        s.setAttribute('offset', Math.round((i / 3) * 100) + '%');
+        s.setAttribute('stop-color', c);
+        grad.appendChild(s);
+      });
+      defs.appendChild(grad);
+      svg.appendChild(defs);
+      const bg = document.createElementNS(NS, 'circle');
+      bg.setAttribute('cx', '29');
+      bg.setAttribute('cy', '29');
+      bg.setAttribute('r', '27.5');
+      bg.setAttribute('fill', '#fff');
+      svg.appendChild(bg);
+      const track = document.createElementNS(NS, 'circle');
+      track.setAttribute('cx', '29');
+      track.setAttribute('cy', '29');
+      track.setAttribute('r', '24.5');
+      track.setAttribute('fill', 'none');
+      track.setAttribute('stroke', '#E8EAED');
+      track.setAttribute('stroke-width', '4.5');
+      svg.appendChild(track);
+      if (pct >= 0) {
+        const C = 2 * Math.PI * 24.5;
+        const arc = document.createElementNS(NS, 'circle');
+        arc.setAttribute('cx', '29');
+        arc.setAttribute('cy', '29');
+        arc.setAttribute('r', '24.5');
+        arc.setAttribute('fill', 'none');
+        arc.setAttribute('stroke', 'url(#glg)');
+        arc.setAttribute('stroke-width', '4.5');
+        arc.setAttribute('stroke-linecap', 'round');
+        arc.setAttribute('stroke-dasharray', C.toFixed(2));
+        arc.setAttribute('stroke-dashoffset', (C * (1 - pct / 100)).toFixed(2));
+        arc.setAttribute('transform', 'rotate(-90 29 29)');
+        svg.appendChild(arc);
+      }
+      const wrap = mkEl('div', 'orbwrap');
+      wrap.appendChild(svg);
+      wrap.appendChild(mkEl('div', 'orbtime', time));
+      if (caption) wrap.appendChild(mkEl('div', 'orbcap', caption));
+      sr.appendChild(wrap);
     } catch (e) {
-      ipc('[usage] fetch failed: ' + String(e));
-      if (window.GL && typeof window.GL.usageError === 'function') window.GL.usageError(String(e));
-      return null;
+      ipc('[err] orb ' + String(e));
     }
   };
 
-  window.__glUsageShow = (data) => {
+  const renderDesktopPanel = () => {
     try {
-      const pools = (data && data.pools) || [];
-      const esc = (s) =>
-        String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      if (hasAndroidBridge()) return;
       let host = document.getElementById('gemini-lite-usage-host');
-      if (host) host.remove();
-      host = document.createElement('div');
-      host.id = 'gemini-lite-usage-host';
-      host.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:2147483647;';
-      document.documentElement.appendChild(host);
-      const sr = host.attachShadow({ mode: 'open' });
+      if (!host) {
+        host = document.createElement('div');
+        host.id = 'gemini-lite-usage-host';
+        host.style.cssText = 'position:fixed;right:14px;bottom:92px;z-index:2147483647;';
+        document.documentElement.appendChild(host);
+        host.attachShadow({ mode: 'open' });
+      } else if (!host.shadowRoot) {
+        host.attachShadow({ mode: 'open' });
+      }
+      host.style.display = desktopPanelOpen ? 'block' : 'none';
+      if (!desktopPanelOpen) return;
+      const sr = host.shadowRoot;
+      while (sr.firstChild) sr.removeChild(sr.firstChild);
+      const st = mkEl('style');
+      st.textContent = USAGE_CSS;
+      sr.appendChild(st);
+      const card = mkEl('div', 'card');
+      const hdr = mkEl('div', 'hdr');
+      hdr.appendChild(mkEl('b', null, '用量限额'));
+      const btns = mkEl('span', 'hbtns');
+      const ref = mkEl('span', 'hbtn', '刷新');
+      ref.id = 'uhr';
+      const x = mkEl('span', 'x', '×');
+      x.id = 'uhx';
+      btns.appendChild(ref);
+      btns.appendChild(x);
+      hdr.appendChild(btns);
+      card.appendChild(hdr);
+
       const p2 = (n) => String(n).padStart(2, '0');
-      const now = new Date();
-      let rows = '';
+      let upd = '暂无数据';
+      if (desktopUsage && desktopUsage.ts) {
+        const d = new Date(desktopUsage.ts);
+        upd = '更新于 ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+      }
+      card.appendChild(mkEl('div', 'upd', upd + (desktopStale ? ' · 离线' : '')));
+
+      const pools = (desktopUsage && desktopUsage.pools) || [];
+      if (!pools.length) {
+        card.appendChild(mkEl('div', 'row', '暂无数据，点「刷新」重试'));
+      }
       for (const p of pools) {
         const pct = Math.max(0, Math.min(100, Math.round((p.remaining || 0) * 100)));
         const label = POOL_LABELS[p.type] || p.type;
+        const row = mkEl('div', 'row');
+        row.appendChild(mkEl('span', 'lbl', label));
+        row.appendChild(mkEl('span', 'pct', '剩余 ' + pct + '%'));
+        card.appendChild(row);
+        const bar = mkEl('div', 'bar');
+        const fill = mkEl('i');
+        fill.style.width = pct + '%';
+        bar.appendChild(fill);
+        card.appendChild(bar);
         let r = '';
         if (p.refresh) {
           const d = new Date(p.refresh);
@@ -125,32 +296,67 @@
             r = p.type === 'GXU_WEEKLY' ? p2(d.getMonth() + 1) + '/' + p2(d.getDate()) + ' ' + hm : hm;
           }
         }
-        const color = pct >= 50 ? '#188038' : pct >= 20 ? '#f29900' : '#d93025';
-        rows +=
-          '<div class="row"><span class="lbl">' + esc(label) + '</span><span class="pct">剩余 ' + pct + '%</span></div>' +
-          '<div class="bar"><i style="width:' + pct + '%;background:' + color + '"></i></div>' +
-          (r || p.credits
-            ? '<div class="reset">' + (r ? '刷新时间 ' + r : '') + (r && p.credits ? ' · ' : '') + (p.credits ? '剩余额度 ' + esc(p.credits) : '') + '</div>'
-            : '');
+        const parts = [];
+        if (r) parts.push('刷新时间 ' + r);
+        if (p.credits) parts.push('剩余额度 ' + p.credits);
+        if (parts.length) card.appendChild(mkEl('div', 'reset', parts.join(' · ')));
       }
-      sr.innerHTML =
-        '<style>' +
-        '.card{width:280px;background:#fff;color:#202124;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.28);padding:14px 16px;font:13px/1.45 -apple-system,system-ui,sans-serif}' +
-        '.hdr{display:flex;justify-content:space-between;align-items:center;font-size:15px}' +
-        '.x{cursor:pointer;font-size:20px;line-height:1;color:#5f6368;padding:0 4px}' +
-        '.upd{color:#5f6368;font-size:11px;margin:2px 0 8px}' +
-        '.row{display:flex;justify-content:space-between;margin-top:8px}' +
-        '.pct{font-weight:600}.bar{height:6px;background:#e8eaed;border-radius:3px;overflow:hidden;margin:4px 0 2px}' +
-        '.bar i{display:block;height:100%;border-radius:3px}.reset{color:#5f6368;font-size:11px;margin-bottom:4px}' +
-        '</style>' +
-        '<div class="card"><div class="hdr"><b>用量限额</b><span class="x" id="uhx">×</span></div>' +
-        '<div class="upd">更新于 ' + p2(now.getHours()) + ':' + p2(now.getMinutes()) + '</div>' + rows + '</div>';
-      const x = sr.getElementById('uhx');
-      if (x) x.onclick = () => host.remove();
+      sr.appendChild(card);
+      const xb = sr.getElementById('uhx');
+      if (xb) xb.onclick = () => { desktopPanelOpen = false; renderDesktopPanel(); };
+      const rb = sr.getElementById('uhr');
+      if (rb) rb.onclick = () => { window.__glUsageFetch(true); };
     } catch (e) {
-      ipc('[err] showUsage ' + String(e));
+      ipc('[err] panel ' + String(e));
     }
   };
+
+  const updateDesktopUsage = (info, showPanel) => {
+    if (info) {
+      desktopUsage = info;
+      desktopStale = false;
+    } else {
+      desktopStale = true;
+    }
+    if (showPanel) desktopPanelOpen = true;
+    renderDesktopOrb();
+    renderDesktopPanel();
+  };
+
+  const toggleDesktopPanel = () => {
+    desktopPanelOpen = !desktopPanelOpen;
+    renderDesktopPanel();
+    if (desktopPanelOpen && (!desktopUsage || desktopStale || Date.now() - (desktopUsage.ts || 0) > 60000)) {
+      window.__glUsageFetch(true);
+    }
+  };
+
+  window.__glUsageFetch = async (showPanel) => {
+    try {
+      const json = await fetchUsageViaSignature();
+      const info = findUsageInfo(json, 0);
+      if (!info) throw new Error('no usage info');
+      info.pools.sort((a, b) => (POOL_ORDER[a.type] ?? 9) - (POOL_ORDER[b.type] ?? 9));
+      info.ts = Date.now();
+      ipc('[usage] ok');
+      if (hasAndroidBridge()) {
+        window.GL.usage(JSON.stringify(info));
+      } else {
+        updateDesktopUsage(info, !!showPanel);
+      }
+      return info;
+    } catch (e) {
+      ipc('[usage] fetch failed: ' + String(e));
+      if (window.GL && typeof window.GL.usageError === 'function') {
+        window.GL.usageError(String(e));
+      } else {
+        updateDesktopUsage(null, !!showPanel);
+      }
+      return null;
+    }
+  };
+
+  window.__glUsageShow = (data) => updateDesktopUsage(data, true);
 
   const ALLOW_TEXTS = new Set(['允许', '允許', 'Allow', 'Allow once']);
   const DENY_TEXTS = new Set(['拒绝', '拒絕', 'Deny', "Don't allow", '不允许', '不允許']);
@@ -300,8 +506,11 @@
 
     const autoUsage = () => {
       try {
-        if (window.GL && typeof window.GL.usage === 'function' && window.__glUsageFetch) {
+        if (!window.__glUsageFetch) return;
+        if (window.GL && typeof window.GL.usage === 'function') {
           window.__glUsageFetch();
+        } else {
+          window.__glUsageFetch(false);
         }
       } catch (_) {}
     };
@@ -309,6 +518,12 @@
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') autoUsage();
     });
+    if (!(window.GL && typeof window.GL.usage === 'function')) {
+      renderDesktopOrb();
+      setInterval(() => {
+        if (document.visibilityState === 'visible') autoUsage();
+      }, 300000);
+    }
   };
 
   if (document.readyState === 'loading') {

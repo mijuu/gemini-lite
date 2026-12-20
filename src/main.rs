@@ -179,7 +179,7 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::Menu(id)) => {
                 if id.0 == "usage" {
-                    let js = "window.__glUsageFetch ? window.__glUsageFetch() : null";
+                    let js = "window.__glUsageFetch ? window.__glUsageFetch(true) : null";
                     if let Err(e) = webview.evaluate_script(js) {
                         append_log(&format!("[usage] eval failed: {e}"));
                     } else {
