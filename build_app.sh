@@ -23,7 +23,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <dict>
   <key>CFBundleName</key><string>Gemini Lite</string>
   <key>CFBundleDisplayName</key><string>Gemini Lite</string>
-  <key>CFBundleIdentifier</key><string>org.nx2a.gemini-lite</string>
+  <key>CFBundleIdentifier</key><string>io.github.mijuu.geminilite</string>
   <key>CFBundleExecutable</key><string>gemini-lite</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>

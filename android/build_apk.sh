@@ -38,7 +38,7 @@ javac --release 11 -classpath "$PLATFORM" -d build/classes $(find java -name '*.
 KS=geminilite.keystore
 if [ ! -f "$KS" ]; then
   keytool -genkeypair -keystore "$KS" -alias geminilite -keyalg RSA -keysize 2048 -validity 10000 \
-    -storepass android -keypass android -dname "CN=Gemini Lite, O=nx2a" >/dev/null 2>&1
+    -storepass android -keypass android -dname "CN=Gemini Lite, O=mijuu" >/dev/null 2>&1
 fi
 
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \

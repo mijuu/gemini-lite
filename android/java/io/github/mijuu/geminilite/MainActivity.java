@@ -1,4 +1,4 @@
-package org.nx2a.geminilite;
+package io.github.mijuu.geminilite;
 
 import android.app.Activity;
 import android.content.Intent;
